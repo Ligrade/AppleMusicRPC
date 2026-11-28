@@ -14,8 +14,8 @@ jobs:
       - run: ./scripts/build-macos.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: AppleMusicRPC-macOS
-          path: build/AppleMusicRPC-macOS.zip
+          name: MusicRPC-macOS
+          path: build/MusicRPC-macOS.zip
 
   linux:
     runs-on: ubuntu-latest
@@ -43,5 +43,5 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            AppleMusicRPC-macOS/AppleMusicRPC-macOS.zip
+            MusicRPC-macOS/MusicRPC-macOS.zip
             AppleMusicRPC-linux-x86_64.tar.gz

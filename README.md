@@ -3,9 +3,9 @@
 # AppleMusicRPC
 
 Discord Rich Presence for Apple Music, on **macOS** and **Linux**.
-Your status shows *Listening to <artist>*. The profile card shows Apple Music, with the track, artist, album artwork, a live progress bar and a "Listen on Apple Music" button.
+Your status shows *Listening to &lt;artist&gt;*. The profile card shows Apple Music, with the track, artist, album artwork, a live progress bar and a "Listen on Apple Music" button.
 
-*🇫🇷 Rich Presence Discord pour Apple Music : ton statut affiche « Écoute <artiste> », avec le titre, la pochette, une barre de progression et un bouton « Écouter sur Apple Music ». Voir la section en français plus bas.*
+*🇫🇷 Rich Presence Discord pour Apple Music : ton statut affiche « Écoute &lt;artiste&gt; », avec le titre, la pochette, une barre de progression et un bouton « Écouter sur Apple Music ». Voir la section en français plus bas.*
 
 ## Why it's light
 
@@ -16,10 +16,10 @@ Your status shows *Listening to <artist>*. The profile card shows Apple Music, w
 
 ## macOS (13 Ventura or later)
 
-1. Download `AppleMusicRPC-macOS.zip` from the [Releases](../../releases) (or build it, see below), unzip it and move **AppleMusicRPC.app** to `/Applications`.
+1. Download `MusicRPC-macOS.zip` from the [Releases](../../releases) (or build it, see below), unzip it and move **MusicRPC.app** to `/Applications`.
 2. Open it. The app is not notarized, so macOS blocks the first launch. Go to **System Settings → Privacy & Security** and click **Open Anyway**, or run:
    ```bash
-   xattr -dr com.apple.quarantine /Applications/AppleMusicRPC.app
+   xattr -dr com.apple.quarantine /Applications/MusicRPC.app
    ```
 3. Allow access to **Music** when macOS asks. It only reads the playback position, for an accurate progress bar.
 
@@ -55,7 +55,7 @@ Environment=AMRPC_PLAYERS=cider,chromium
 | `AMRPC_PAUSE_MINUTES` | `15` | Duration of the `short` pause mode. |
 | `AMRPC_DEBUG` | off | Log to stderr (or pass `--verbose`). |
 
-On macOS, `AppleMusicRPC.app/Contents/MacOS/AppleMusicRPC --remove-login-item` removes the login item.
+On macOS, `MusicRPC.app/Contents/MacOS/AppleMusicRPC --remove-login-item` removes the login item.
 
 ## Build from source
 
@@ -75,7 +75,7 @@ swift build -c release            # Linux or macOS binary in .build/release/
 
 ## 🇫🇷 En français
 
-**macOS :** télécharge `AppleMusicRPC-macOS.zip`, mets l'app dans Applications, ouvre-la puis valide dans Réglages → Confidentialité et sécurité → « Ouvrir quand même » (app non notarisée), puis autorise l'accès à Musique. L'icône ♪ dans la barre des menus permet de couper la présence, de choisir ce qui se passe en pause (effacer, garder 15 min ou tant que Musique est ouverte), de gérer l'ouverture au démarrage ou de masquer l'icône.
+**macOS :** télécharge `MusicRPC-macOS.zip`, mets l'app dans Applications, ouvre-la puis valide dans Réglages → Confidentialité et sécurité → « Ouvrir quand même » (app non notarisée), puis autorise l'accès à Musique. L'icône ♪ dans la barre des menus permet de couper la présence, de choisir ce qui se passe en pause (effacer, garder 15 min ou tant que Musique est ouverte), de gérer l'ouverture au démarrage ou de masquer l'icône.
 
 **Linux :** il faut un lecteur Apple Music compatible MPRIS (Cider), `playerctl` et Swift. Lance ensuite `./scripts/install-linux.sh`.
 
