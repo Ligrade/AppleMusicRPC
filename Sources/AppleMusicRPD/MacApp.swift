@@ -108,7 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let trackItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let discordItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let enableItem = NSMenuItem(title: L("Afficher sur Discord", "Show on Discord"), action: #selector(toggleEnabled), keyEquivalent: "")
-    private let pauseItem = NSMenuItem(title: L("Garder pendant la pause (15 min)", "Keep while paused (15 min)"), action: #selector(toggleKeepOnPause), keyEquivalent: "")
+    private let pauseItem = NSMenuItem(title: L("En pause", "When paused"), action: nil, keyEquivalent: "")
+    private var pauseModeItems: [NSMenuItem] = []
     private let loginItem = NSMenuItem(title: L("Ouvrir au démarrage", "Open at login"), action: #selector(toggleLogin), keyEquivalent: "")
 
     private let defaults = UserDefaults.standard
@@ -116,7 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller.enabled = defaults.object(forKey: "enabled") as? Bool ?? true
-        controller.keepOnPause = defaults.object(forKey: "keepOnPause") as? Bool ?? true
+        if let raw = defaults.string(forKey: "pauseMode"), let mode = PauseMode(rawValue: raw) {
+            controller.pauseMode = mode
+        } else if defaults.object(forKey: "keepOnPause") as? Bool == false {
+            controller.pauseMode = .off // setting from v0.1.1
+        }
         controller.onChange = { [weak self] _, _ in self?.refreshMenu() }
         setUpStatusItem()
         source.start()
@@ -144,7 +149,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         trackItem.isEnabled = false
         discordItem.isEnabled = false
         enableItem.target = self
-        pauseItem.target = self
+        let pauseMenu = NSMenu()
+        for mode in PauseMode.allCases {
+            let item = NSMenuItem(title: mode.title, action: #selector(choosePauseMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+            pauseMenu.addItem(item)
+            pauseModeItems.append(item)
+        }
+        pauseItem.submenu = pauseMenu
         loginItem.target = self
         let hideItem = NSMenuItem(title: L("Masquer l'icône", "Hide icon"), action: #selector(hideIcon), keyEquivalent: "")
         hideItem.target = self
@@ -173,7 +186,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             discordItem.title = (controller.playing || controller.showingPaused) ? L("Discord : introuvable", "Discord: not found") : L("Discord : en veille", "Discord: idle")
         }
         enableItem.state = controller.enabled ? .on : .off
-        pauseItem.state = controller.keepOnPause ? .on : .off
+        for item in pauseModeItems {
+            item.state = (item.representedObject as? String) == controller.pauseMode.rawValue ? .on : .off
+        }
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
@@ -183,9 +198,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshMenu()
     }
 
-    @objc private func toggleKeepOnPause() {
-        controller.keepOnPause.toggle()
-        defaults.set(controller.keepOnPause, forKey: "keepOnPause")
+    @objc private func choosePauseMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = PauseMode(rawValue: raw) else { return }
+        controller.pauseMode = mode
+        defaults.set(mode.rawValue, forKey: "pauseMode")
         refreshMenu()
     }
 

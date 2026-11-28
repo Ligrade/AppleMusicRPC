@@ -23,7 +23,7 @@ Your status shows *Listening to <artist>*. The profile card shows Apple Music, w
    ```
 3. Allow access to **Music** when macOS asks. It only reads the playback position, for an accurate progress bar.
 
-A ♪ icon appears in the menu bar. From it you can pause the presence, keep it for 15 minutes while paused (on by default), toggle *Open at login* (on by default) or hide the icon (open the app again to bring it back).
+A ♪ icon appears in the menu bar. From it you can pause the presence, choose what happens on pause (clear, keep 15 minutes, or keep while Music is open), toggle *Open at login* (on by default) or hide the icon (open the app again to bring it back).
 
 ## Linux
 
@@ -51,8 +51,8 @@ Environment=AMRPD_PLAYERS=cider,chromium
 | `DISCORD_CLIENT_ID` | `773825528921849856` ("Apple Music") | Use your own Discord application. Its name and icon appear on the profile card. |
 | `AMRPD_PLAYERS` | `cider,Cider,AppleMusic,apple-music,apple-music-desktop` | MPRIS players to follow (Linux). |
 | `AMRPD_COUNTRY` | system region | iTunes Store country used to find artwork and links. |
-| `AMRPD_PAUSE_MINUTES` | `15` | How long the presence stays (with a pause badge, no progress bar) after pausing. |
-| `AMRPD_KEEP_ON_PAUSE` | `1` | Set to `0` to clear the presence as soon as you pause (Linux; on macOS use the menu). |
+| `AMRPD_PAUSE` | `short` | What happens on pause (Linux; on macOS use the menu): `off` clears the presence, `short` keeps it 15 min with a pause badge, `always` keeps it until the player quits. |
+| `AMRPD_PAUSE_MINUTES` | `15` | Duration of the `short` pause mode. |
 | `AMRPD_DEBUG` | off | Log to stderr (or pass `--verbose`). |
 
 On macOS, `AppleMusicRPD.app/Contents/MacOS/AppleMusicRPD --remove-login-item` removes the login item.
@@ -60,7 +60,7 @@ On macOS, `AppleMusicRPD.app/Contents/MacOS/AppleMusicRPD --remove-login-item` r
 ## Build from source
 
 ```bash
-./scripts/build-macos.sh          # build/AppleMusicRPD.app + zip (universal arm64/x86_64)
+./scripts/build-macos.sh --install   # builds (universal arm64/x86_64), zips to build/, installs to /Applications
 swift build -c release            # Linux or macOS binary in .build/release/
 ```
 
@@ -75,7 +75,7 @@ swift build -c release            # Linux or macOS binary in .build/release/
 
 ## 🇫🇷 En français
 
-**macOS :** télécharge `AppleMusicRPD-macOS.zip`, mets l'app dans Applications, ouvre-la puis valide dans Réglages → Confidentialité et sécurité → « Ouvrir quand même » (app non notarisée), puis autorise l'accès à Musique. L'icône ♪ dans la barre des menus permet de couper la présence, de la garder 15 min pendant une pause, de gérer l'ouverture au démarrage ou de masquer l'icône.
+**macOS :** télécharge `AppleMusicRPD-macOS.zip`, mets l'app dans Applications, ouvre-la puis valide dans Réglages → Confidentialité et sécurité → « Ouvrir quand même » (app non notarisée), puis autorise l'accès à Musique. L'icône ♪ dans la barre des menus permet de couper la présence, de choisir ce qui se passe en pause (effacer, garder 15 min ou tant que Musique est ouverte), de gérer l'ouverture au démarrage ou de masquer l'icône.
 
 **Linux :** il faut un lecteur Apple Music compatible MPRIS (Cider), `playerctl` et Swift. Lance ensuite `./scripts/install-linux.sh`.
 

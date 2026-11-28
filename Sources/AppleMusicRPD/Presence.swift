@@ -11,6 +11,21 @@ struct Track: Equatable {
     var artworkURL: String?
 }
 
+/// What happens to the Discord presence when the music is paused.
+enum PauseMode: String, CaseIterable {
+    case off      // clear immediately
+    case short    // keep 15 minutes (AMRPD_PAUSE_MINUTES)
+    case always   // keep until the player quits
+
+    var title: String {
+        switch self {
+        case .off: return L("Effacer tout de suite", "Clear immediately")
+        case .short: return L("Garder 15 minutes", "Keep for 15 minutes")
+        case .always: return L("Garder tant que Musique est ouverte", "Keep while Music is open")
+        }
+    }
+}
+
 enum Playback {
     case playing(Track, position: Double)
     case paused(Track?)
@@ -29,13 +44,20 @@ final class PresenceController {
     var onChange: ((Track?, Bool) -> Void)?
 
     var enabled = true { didSet { schedule(after: 0) } }
-    /// Keep the presence (without progress bar) for a while after pausing.
-    var keepOnPause = true { didSet { schedule(after: 0) } }
+    /// What to show after pausing (frozen card with a pause badge, or nothing).
+    var pauseMode: PauseMode = .short {
+        didSet {
+            pauseExpiry?.cancel()
+            pauseExpiry = nil
+            notifyUI()
+            schedule(after: 0)
+        }
+    }
     static let pauseGrace: TimeInterval = {
         if let v = ProcessInfo.processInfo.environment["AMRPD_PAUSE_MINUTES"], let m = Double(v), m >= 0 { return m * 60 }
         return 15 * 60
     }()
-    static let pauseIconURL = "https://raw.githubusercontent.com/Ligrade/AppleMusicRPD/main/assets/pause.png"
+    static let pauseIconURL = "https://cdn.jsdelivr.net/gh/Ligrade/AppleMusicRPD@main/assets/pause.png"
 
     private(set) var track: Track?
     private(set) var playing = false
@@ -50,10 +72,14 @@ final class PresenceController {
     private var pausedSince: Date?
     private var pauseExpiry: DispatchWorkItem?
 
-    /// Paused less than `pauseGrace` ago and the option is on.
+    /// Paused, and the pause mode still wants the card shown.
     var showingPaused: Bool {
-        guard keepOnPause, !playing, track != nil, let since = pausedSince else { return false }
-        return Date().timeIntervalSince(since) < Self.pauseGrace
+        guard !playing, track != nil, let since = pausedSince else { return false }
+        switch pauseMode {
+        case .off: return false
+        case .always: return true
+        case .short: return Date().timeIntervalSince(since) < Self.pauseGrace
+        }
     }
     private var active: Bool { playing || showingPaused }
 
@@ -141,7 +167,7 @@ final class PresenceController {
 
     /// One-shot: clears the paused presence when the grace period ends.
     private func schedulePauseExpiry() {
-        guard pauseExpiry == nil, let since = pausedSince else { return }
+        guard pauseMode == .short, pauseExpiry == nil, let since = pausedSince else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.pauseExpiry = nil
             self?.notifyUI()
@@ -166,8 +192,12 @@ final class PresenceController {
             if let d = t.duration, d > 0 { timestamps["end"] = startMs + Int64(d * 1000) }
             a["timestamps"] = timestamps
         } else if let since = pausedSince {
-            // Discord counts up from `start`: the card reads "En pause depuis" / "♫ 2:13".
-            a["timestamps"] = ["start": Int64(since.timeIntervalSince1970 * 1000)]
+            // Without timestamps Discord runs its own elapsed counter. A start date far in the
+            // future freezes the card on an empty bar at 0:00 instead.
+            let farMs = Int64((since.timeIntervalSince1970 + 10 * 365 * 86_400) * 1000)
+            var timestamps: [String: Any] = ["start": farMs]
+            if let d = t.duration, d > 0 { timestamps["end"] = farMs + Int64(d * 1000) }
+            a["timestamps"] = timestamps
         }
 
         let info = (storeTrackID == t.id) ? store : nil
@@ -180,7 +210,6 @@ final class PresenceController {
         if paused {
             assets["small_image"] = Self.pauseIconURL
             assets["small_text"] = L("En pause", "Paused")
-            assets["large_text"] = L("En pause depuis", "Paused for")
         }
         if !assets.isEmpty { a["assets"] = assets }
 

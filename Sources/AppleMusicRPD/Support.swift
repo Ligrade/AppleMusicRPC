@@ -2,7 +2,7 @@ import Foundation
 
 enum AppInfo {
     static let name = "AppleMusicRPD"
-    static let version = "0.1.1"
+    static let version = "0.1.2"
 
     /// Public Discord application named "Apple Music" (so Discord shows "Listening to Apple Music").
     /// Override with the DISCORD_CLIENT_ID environment variable.
