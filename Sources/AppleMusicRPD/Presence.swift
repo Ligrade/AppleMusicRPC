@@ -70,6 +70,11 @@ final class PresenceController {
     private var driftTimer: DispatchSourceTimer?
     private var retryTimer: DispatchSourceTimer?
     private var pausedSince: Date?
+    /// Set while the artwork of the current track is being looked up.
+    private var lookupStarted: Date?
+    /// Discord drops updates beyond ~5 per 20 s, so a new track waits (briefly) for its artwork
+    /// and goes out in one update instead of two.
+    private static let artworkWait: TimeInterval = 3
     private var pauseExpiry: DispatchWorkItem?
 
     /// Paused, and the pause mode still wants the card shown.
@@ -137,6 +142,13 @@ final class PresenceController {
                 discord.setActivity(nil)
             }
             return
+        }
+        if let started = lookupStarted {
+            let waited = Date().timeIntervalSince(started)
+            if waited < Self.artworkWait {
+                schedule(after: Self.artworkWait - waited)
+                return
+            }
         }
         let activity = buildActivity(track, paused: !playing)
         let key: String
@@ -224,8 +236,10 @@ final class PresenceController {
     private func fetchStoreInfo(for t: Track) {
         storeTrackID = t.id
         store = nil
+        lookupStarted = Date()
         artwork.lookup(t) { [weak self] info in
-            guard let self, self.storeTrackID == t.id, let info else { return }
+            guard let self, self.storeTrackID == t.id else { return }
+            self.lookupStarted = nil
             self.store = info
             if self.active { self.schedule(after: 0) }
         }

@@ -32,32 +32,84 @@ final class ArtworkLookup {
         return "us"
     }()
 
-    /// Calls back on the main queue.
+    /// Calls back on the main queue. Runs at most a handful of requests per new track.
     func lookup(_ track: Track, completion: @escaping (StoreInfo?) -> Void) {
         let key = "\(track.artist)|\(track.album)|\(track.name)".lowercased()
         if let hit = cache[key] { completion(hit); return }
-
-        var comps = URLComponents(string: "https://itunes.apple.com/search")!
-        comps.queryItems = [
-            .init(name: "term", value: "\(Self.clean(track.name)) \(track.artist)"),
-            .init(name: "entity", value: "song"),
-            .init(name: "limit", value: "10"),
-            .init(name: "country", value: Self.country),
-        ]
-        guard let url = comps.url else { completion(nil); return }
-
-        session.dataTask(with: url) { data, _, error in
-            var info: StoreInfo?
-            if let data, error == nil,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let results = json["results"] as? [[String: Any]] {
-                info = Self.bestMatch(results, for: track)
-            }
+        DispatchQueue.global(qos: .utility).async {
+            let info = self.find(track)
             DispatchQueue.main.async {
                 if let info { self.store(key, info) }
                 completion(info)
             }
+        }
+    }
+
+    private func find(_ track: Track) -> StoreInfo? {
+        // 1. Free-text song search: fast, finds most popular tracks.
+        if let results = request("search", ["term": "\(Self.clean(track.name)) \(track.artist)", "entity": "song", "limit": "10"]),
+           let info = Self.bestMatch(results, for: track) {
+            return info
+        }
+        // 2. The search index misses many smaller artists: go artist -> albums -> tracks instead.
+        // Several artists can share a name ("SMS"): try the first few exact matches.
+        guard !track.artist.isEmpty,
+              let artists = request("search", ["term": track.artist, "entity": "musicArtist", "limit": "15"])
+        else { return nil }
+        for artist in artists.filter({ Self.same($0["artistName"], track.artist) }).prefix(4) {
+            if let info = findInArtist(artist, track) { return info }
+        }
+        return nil
+    }
+
+    private func findInArtist(_ artist: [String: Any], _ track: Track) -> StoreInfo? {
+        guard let artistID = artist["artistId"] as? Int,
+              let albums = request("lookup", ["id": String(artistID), "entity": "album", "limit": "200"])
+        else { return nil }
+
+        let wanted = Self.clean(track.album).lowercased()
+        let collections = albums.filter { ($0["wrapperType"] as? String) == "collection" }
+        guard let album = collections.first(where: { Self.same($0["collectionName"], track.album) })
+                ?? collections.first(where: { Self.clean($0["collectionName"] as? String ?? "").lowercased() == wanted })
+        else { return nil }
+
+        var info = StoreInfo(
+            artworkURL: (album["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100bb", with: "512x512bb"),
+            trackURL: nil,
+            albumURL: album["collectionViewUrl"] as? String,
+            artistURL: artist["artistLinkUrl"] as? String
+        )
+        if let albumID = album["collectionId"] as? Int,
+           let songs = request("lookup", ["id": String(albumID), "entity": "song", "limit": "200"]) {
+            let name = Self.clean(track.name).lowercased()
+            let song = songs.first(where: { Self.same($0["trackName"], track.name) })
+                ?? songs.first(where: { Self.clean($0["trackName"] as? String ?? "").lowercased() == name })
+            info.trackURL = song?["trackViewUrl"] as? String
+        }
+        return info
+    }
+
+    private static func same(_ value: Any?, _ s: String) -> Bool {
+        (value as? String)?.caseInsensitiveCompare(s) == .orderedSame
+    }
+
+    /// Synchronous GET on the iTunes Search API (called off the main thread).
+    private func request(_ endpoint: String, _ params: [String: String]) -> [[String: Any]]? {
+        var comps = URLComponents(string: "https://itunes.apple.com/\(endpoint)")!
+        comps.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
+            + [URLQueryItem(name: "country", value: Self.country)]
+        guard let url = comps.url else { return nil }
+        var results: [[String: Any]]?
+        let done = DispatchSemaphore(value: 0)
+        session.dataTask(with: url) { data, _, error in
+            if let data, error == nil,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                results = json["results"] as? [[String: Any]]
+            }
+            done.signal()
         }.resume()
+        done.wait()
+        return results
     }
 
     private func store(_ key: String, _ info: StoreInfo) {
@@ -79,7 +131,7 @@ final class ArtworkLookup {
             if rArtist == artist { s += 2 } else if rArtist.contains(artist) || artist.contains(rArtist) { s += 1 }
             return s
         }
-        guard let best = results.max(by: { score($0) < score($1) }), score(best) >= 2 else { return nil }
+        guard let best = results.max(by: { score($0) < score($1) }), score(best) >= 4 else { return nil }
         let art = (best["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100bb", with: "512x512bb")
         return StoreInfo(
             artworkURL: art,
