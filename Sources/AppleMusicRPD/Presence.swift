@@ -66,9 +66,16 @@ final class PresenceController {
     private var store: StoreInfo?
     private var storeTrackID: String?
     private var lastKey: String?
+    /// Key of the latest activity handed to Discord (nil once the presence was cleared).
+    private var sentKey: String?
     private var pending: DispatchWorkItem?
     private var driftTimer: DispatchSourceTimer?
     private var retryTimer: DispatchSourceTimer?
+    /// Next retry delay: doubles after each failed attempt, reset once Discord accepts an update.
+    private var retryDelay: TimeInterval = 15
+    /// Discord drops updates beyond ~5 per 20 s: keep sends at least this far apart.
+    private static let minSendInterval: TimeInterval = 4
+    private var lastSend: Date?
     private var pausedSince: Date?
     /// Set while the artwork of the current track is being looked up.
     private var lookupStarted: Date?
@@ -106,10 +113,14 @@ final class PresenceController {
         switch playback {
         case let .playing(t, position):
             if t.id != storeTrackID { fetchStoreInfo(for: t) }
+            let start = Date().addingTimeInterval(-max(0, position))
+            // Repeated notifications for the same track: ignore position jitter so the
+            // dedup key stays the same and no extra update goes out.
+            let sameTrack = playing && track?.id == t.id
+            if !sameTrack || abs(start.timeIntervalSince(startedAt)) >= 2 { startedAt = start }
             track = t
             playing = true
             pausedSince = nil
-            startedAt = Date().addingTimeInterval(-max(0, position))
         case let .paused(t):
             if playing { pausedSince = Date() } // only a real play -> pause transition
             if let t, t.id != track?.id { track = t; pausedSince = nil }
@@ -137,6 +148,7 @@ final class PresenceController {
             stopTimers()
             pauseExpiry?.cancel()
             pauseExpiry = nil
+            sentKey = nil
             if lastKey != nil || connected {
                 lastKey = nil
                 discord.setActivity(nil)
@@ -165,12 +177,23 @@ final class PresenceController {
             schedulePauseExpiry()
         }
         guard key != lastKey else { return }
+        if let last = lastSend, Date().timeIntervalSince(last) < Self.minSendInterval {
+            // Too soon after the previous update: send the latest state at the end of the window.
+            schedule(after: Self.minSendInterval - Date().timeIntervalSince(last))
+            return
+        }
         lastKey = key
-        discord.setActivity(activity) { [weak self] ok in
+        sentKey = key
+        lastSend = Date()
+        discord.setActivity(activity) { [weak self] result in
             guard let self else { return }
-            if ok {
+            switch result {
+            case .ok, .rejected:
+                // A reconnect during this send may have cleared lastKey: it was delivered (or
+                // will never be accepted), so do not send it again.
+                if self.lastKey == nil, self.sentKey == key { self.lastKey = key }
                 self.stopRetry()
-            } else {
+            case .failed:
                 if self.lastKey == key { self.lastKey = nil }
                 if self.active { self.startRetry() }
             }
@@ -187,7 +210,8 @@ final class PresenceController {
         }
         pauseExpiry = work
         let remaining = max(0, Self.pauseGrace - Date().timeIntervalSince(since)) + 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+        // Wall clock, so time spent asleep counts toward the grace period.
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + remaining, execute: work)
     }
 
     private func buildActivity(_ t: Track, paused: Bool) -> [String: Any] {
@@ -266,13 +290,17 @@ final class PresenceController {
         driftTimer = t
     }
 
+    /// One-shot timer with exponential backoff (15 s up to 5 min) while Discord is unreachable.
     private func startRetry() {
         guard retryTimer == nil else { return }
         let t = DispatchSource.makeTimerSource(queue: .main)
-        t.schedule(deadline: .now() + 15, repeating: 15, leeway: .seconds(5))
+        t.schedule(deadline: .now() + retryDelay, leeway: .seconds(5))
         t.setEventHandler { [weak self] in
             guard let self else { return }
-            guard self.active else { self.stopRetry(); return }
+            self.retryTimer?.cancel()
+            self.retryTimer = nil
+            guard self.active else { return }
+            self.retryDelay = min(self.retryDelay * 2, 300)
             self.lastKey = nil
             self.flush()
         }
@@ -283,6 +311,7 @@ final class PresenceController {
     private func stopRetry() {
         retryTimer?.cancel()
         retryTimer = nil
+        retryDelay = 15
     }
 
     private func stopTimers() {

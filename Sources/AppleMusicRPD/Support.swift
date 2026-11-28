@@ -2,7 +2,7 @@ import Foundation
 
 enum AppInfo {
     static let name = "AppleMusicRPD"
-    static let version = "0.1.3"
+    static let version = "0.1.4"
 
     /// Public Discord application named "Apple Music" (so Discord shows "Listening to Apple Music").
     /// Override with the DISCORD_CLIENT_ID environment variable.
@@ -31,11 +31,22 @@ func warn(_ message: String) {
     FileHandle.standardError.write("[\(AppInfo.name)] \(message)\n".data(using: .utf8)!)
 }
 
-/// Discord requires 2...limit characters for text fields.
+/// Discord requires 2...limit characters for text fields. It counts code units, not visible
+/// characters, so measure in UTF-16 (the stricter count) and cut on whole characters.
 func discordText(_ s: String?, limit: Int = 128) -> String? {
     guard var s = s?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
-    if s.count > limit { s = String(s.prefix(limit - 1)) + "…" }
-    if s.count < 2 { s += " " + String(repeating: "\u{2800}", count: 1) } // pad with an invisible braille blank
+    if s.utf16.count > limit {
+        var out = ""
+        var units = 0
+        for c in s {
+            let n = c.utf16.count
+            if units + n > limit - 1 { break }
+            out.append(c)
+            units += n
+        }
+        s = out + "…"
+    }
+    if s.unicodeScalars.count < 2 { s += " " + String(repeating: "\u{2800}", count: 1) } // pad with an invisible braille blank
     return s
 }
 

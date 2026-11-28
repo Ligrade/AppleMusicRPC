@@ -10,15 +10,21 @@ final class MacMusicSource {
     private let controller: PresenceController
     private var observers: [NSObjectProtocol] = []
 
+    // Short timeouts: these run on the main thread, and a busy Music.app would otherwise
+    // block it for the default ~2 minutes.
     private lazy var positionScript = NSAppleScript(source: """
-        tell application id "com.apple.Music" to return player position
+        with timeout of 2 seconds
+            tell application id "com.apple.Music" to return player position
+        end timeout
         """)
     private lazy var stateScript = NSAppleScript(source: """
-        tell application id "com.apple.Music"
-            if player state is not playing then return {"stopped"}
-            set t to current track
-            return {"playing", player position, name of t, artist of t, album of t, duration of t, persistent ID of t}
-        end tell
+        with timeout of 2 seconds
+            tell application id "com.apple.Music"
+                if player state is not playing then return {"stopped"}
+                set t to current track
+                return {"playing", player position, name of t, artist of t, album of t, duration of t, persistent ID of t}
+            end tell
+        end timeout
         """)
 
     init(controller: PresenceController) {
@@ -40,7 +46,13 @@ final class MacMusicSource {
     }
 
     private var musicRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
+        NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).contains { !$0.isTerminated }
+    }
+
+    /// playerInfo gives the persistent ID as a signed number, AppleScript as hex: same format for both.
+    private static func trackID(_ bits: UInt64) -> String {
+        let hex = String(bits, radix: 16, uppercase: true)
+        return String(repeating: "0", count: max(0, 16 - hex.count)) + hex
     }
 
     private func handle(_ info: [AnyHashable: Any]) {
@@ -54,7 +66,8 @@ final class MacMusicSource {
             }
             return
         }
-        let id = (info["PersistentID"] as? NSNumber)?.stringValue ?? "\(name)|\(info["Artist"] ?? "")"
+        let id = (info["PersistentID"] as? NSNumber).map { Self.trackID(UInt64(bitPattern: $0.int64Value)) }
+            ?? "\(name)|\(info["Artist"] ?? "")"
         let totalMs = (info["Total Time"] as? NSNumber)?.doubleValue ?? 0
         let track = Track(
             id: id,
@@ -64,7 +77,11 @@ final class MacMusicSource {
             duration: totalMs > 0 ? totalMs / 1000 : nil
         )
         switch state {
-        case "Playing": controller.update(.playing(track, position: position() ?? 0))
+        case "Playing":
+            // A new track starts at 0: don't send Music an Apple Event while it is switching tracks
+            // (that could slow down quick previous/next presses). Only a resume needs the real position.
+            let isNew = track.id != controller.track?.id
+            controller.update(.playing(track, position: isNew ? 0 : (position() ?? 0)))
         case "Paused": controller.update(.paused(track))
         default: controller.update(.stopped)
         }
@@ -79,7 +96,8 @@ final class MacMusicSource {
         }
         let d = list.atIndex(6)?.doubleValue ?? 0
         let track = Track(
-            id: list.atIndex(7)?.stringValue ?? UUID().uuidString,
+            id: list.atIndex(7)?.stringValue.flatMap { UInt64($0, radix: 16) }.map(Self.trackID)
+                ?? list.atIndex(7)?.stringValue ?? UUID().uuidString,
             name: list.atIndex(3)?.stringValue ?? "",
             artist: list.atIndex(4)?.stringValue ?? "",
             album: list.atIndex(5)?.stringValue ?? "",

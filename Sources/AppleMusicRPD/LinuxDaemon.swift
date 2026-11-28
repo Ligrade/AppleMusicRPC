@@ -25,12 +25,21 @@ final class LinuxMusicSource {
 
     func start() {
         Thread.detachNewThread { [self] in
+            var delay: TimeInterval = 5
             while true {
+                let started = Date()
                 follow()
-                Thread.sleep(forTimeInterval: 5) // playerctl died: restart it
+                // playerctl died: restart it, backing off while it keeps failing right away
+                // (no D-Bus session yet, playerctl missing…).
+                if Date().timeIntervalSince(started) > 30 { delay = 5 }
+                Thread.sleep(forTimeInterval: delay)
+                delay = min(delay * 2, 300)
             }
         }
     }
+
+    private var stopped = true
+    private var warnedMissing = false
 
     private func follow() {
         let fields = ["{{status}}", "{{mpris:trackid}}", "{{xesam:title}}", "{{xesam:artist}}",
@@ -60,18 +69,29 @@ final class LinuxMusicSource {
             }
         }
         p.waitUntilExit()
-        DispatchQueue.main.async { self.controller.update(.stopped) }
+        if p.terminationStatus == 127, !warnedMissing { // /usr/bin/env: command not found
+            warnedMissing = true
+            warn("playerctl not found. Install it (apt/dnf/pacman install playerctl).")
+        }
+        if !stopped {
+            stopped = true
+            DispatchQueue.main.async { self.controller.update(.stopped) }
+        }
     }
 
     private func handle(_ line: String) {
         let f = line.components(separatedBy: sep)
         guard f.count >= 8, !f[2].isEmpty else {
+            stopped = true
             DispatchQueue.main.async { self.controller.update(.stopped) }
             return
         }
+        stopped = false
         let lengthUs = Double(f[5]) ?? 0
         let track = Track(
-            id: f[1].isEmpty ? "\(f[2])|\(f[3])" : f[1],
+            // Some players keep one trackid for every song (".../TrackList/NoTrack"): the
+            // metadata is part of the identity so a new song always counts as a new track.
+            id: "\(f[1])|\(f[2])|\(f[3])|\(f[4])",
             name: f[2],
             artist: f[3],
             album: f[4],
@@ -100,6 +120,8 @@ final class LinuxMusicSource {
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
+        // A hung player would block the caller (the main queue) for the D-Bus timeout (~25 s).
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if p.isRunning { p.terminate() } }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return Double(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))

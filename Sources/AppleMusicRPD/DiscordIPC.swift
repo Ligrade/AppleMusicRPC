@@ -5,6 +5,15 @@ import Darwin
 import Glibc
 #endif
 
+/// Outcome of a SET_ACTIVITY.
+enum SendResult {
+    case ok
+    /// Discord was unreachable or the connection broke: worth retrying later.
+    case failed
+    /// Discord answered ERROR for this payload: resending it would fail the same way.
+    case rejected
+}
+
 /// Talks to the local Discord client over its IPC unix socket (discord-ipc-N).
 /// All work happens on a private serial queue; the socket is only open while a presence is shown.
 final class DiscordIPC {
@@ -12,6 +21,8 @@ final class DiscordIPC {
     private let queue = DispatchQueue(label: "discord.ipc")
     private var fd: Int32 = -1
     private var nonce = 0
+    /// Watches the idle socket so a Discord quit/restart is noticed at once (no polling).
+    private var watcher: DispatchSourceRead?
 
     /// Called on the main queue whenever the connection state changes.
     var onConnectionChange: ((Bool) -> Void)?
@@ -23,15 +34,15 @@ final class DiscordIPC {
 
     /// Sets the activity. `nil` clears it and closes the socket.
     /// The completion reports whether Discord accepted it (main queue).
-    func setActivity(_ activity: [String: Any]?, completion: ((Bool) -> Void)? = nil) {
+    func setActivity(_ activity: [String: Any]?, completion: ((SendResult) -> Void)? = nil) {
         queue.async {
-            let ok: Bool
+            let ok: SendResult
             if let activity {
                 ok = self.sendActivity(activity, retry: true)
             } else {
                 if self.fd >= 0 { _ = self.sendActivity(nil, retry: false) }
                 self.close()
-                ok = true
+                ok = .ok
             }
             if let completion { DispatchQueue.main.async { completion(ok) } }
         }
@@ -39,24 +50,24 @@ final class DiscordIPC {
 
     // MARK: - Private
 
-    private func sendActivity(_ activity: [String: Any]?, retry: Bool) -> Bool {
-        guard connectIfNeeded() else { return false }
+    private func sendActivity(_ activity: [String: Any]?, retry: Bool) -> SendResult {
+        guard connectIfNeeded() else { return .failed }
         nonce += 1
         var args: [String: Any] = ["pid": Int(getpid())]
         if let activity { args["activity"] = activity }
         let payload: [String: Any] = ["cmd": "SET_ACTIVITY", "args": args, "nonce": String(nonce)]
         guard write(op: 1, payload), let reply = readFrame() else {
             close()
-            return retry ? sendActivity(activity, retry: false) : false
+            return retry ? sendActivity(activity, retry: false) : .failed
         }
         if reply.op == 2 { // CLOSE
             log("Discord closed the connection: \(reply.json)")
             close()
-            return false
+            return .failed
         }
         if (reply.json["evt"] as? String) == "ERROR" {
             warn("Discord error: \(reply.json["data"] ?? reply.json)")
-            return false
+            return .rejected
         }
         if verbose, let data = reply.json["data"], JSONSerialization.isValidJSONObject(data),
            let d = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys]) {
@@ -64,7 +75,7 @@ final class DiscordIPC {
         } else {
             log("SET_ACTIVITY ok")
         }
-        return true
+        return .ok
     }
 
     private func connectIfNeeded() -> Bool {
@@ -77,6 +88,7 @@ final class DiscordIPC {
             if write(op: 0, hello), let reply = readFrame(), reply.op == 1,
                (reply.json["evt"] as? String) == "READY" {
                 log("Connected to Discord via \(path)")
+                watch(s)
                 notify(true)
                 return true
             }
@@ -166,9 +178,40 @@ final class DiscordIPC {
         return (op, json)
     }
 
+    /// Fires only when the socket becomes readable: EOF (Discord quit) or an unsolicited frame.
+    private func watch(_ s: Int32) {
+        let source = DispatchSource.makeReadSource(fileDescriptor: s, queue: queue)
+        source.setEventHandler { [weak self] in self?.drain() }
+        source.setCancelHandler { Glibc_close(s) }
+        watcher = source
+        source.resume()
+    }
+
+    private func drain() {
+        guard fd >= 0 else { return }
+        var byte: UInt8 = 0
+        #if os(Linux)
+        let n = recv(fd, &byte, 1, Int32(MSG_PEEK | MSG_DONTWAIT))
+        #else
+        let n = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+        #endif
+        if n < 0, errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { return } // reply already consumed
+        guard n > 0, let frame = readFrame() else { close(); return }
+        switch frame.op {
+        case 2: log("Discord closed the connection: \(frame.json)"); close()
+        case 3: if !write(op: 4, frame.json) { close() } // PING -> PONG
+        default: break // stray frame: discard
+        }
+    }
+
     private func close() {
         guard fd >= 0 else { return }
-        Glibc_close(fd)
+        if let watcher {
+            watcher.cancel() // its cancel handler closes the descriptor
+            self.watcher = nil
+        } else {
+            Glibc_close(fd)
+        }
         fd = -1
         log("Disconnected from Discord")
         notify(false)
@@ -197,6 +240,9 @@ final class DiscordIPC {
             dirs.append(b + "/app/com.discordapp.Discord")
             dirs.append(b + "/app/com.discordapp.DiscordCanary")
             dirs.append(b + "/app/dev.vencord.Vesktop")
+            for id in ["com.discordapp.Discord", "com.discordapp.DiscordCanary", "dev.vencord.Vesktop"] {
+                dirs.append(b + "/.flatpak/\(id)/xdg-run")
+            }
             dirs.append(b + "/snap.discord")
             dirs.append(b + "/snap.discord-canary")
             #endif
