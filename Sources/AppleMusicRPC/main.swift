@@ -5,7 +5,7 @@ if CommandLine.arguments.contains("--version") {
     exit(0)
 }
 
-// Debug: AppleMusicRPD --lookup "<title>" "<artist>" "<album>"
+// Debug: AppleMusicRPC --lookup "<title>" "<artist>" "<album>"
 if let i = CommandLine.arguments.firstIndex(of: "--lookup"), CommandLine.arguments.count >= i + 4 {
     let a = CommandLine.arguments
     let t = Track(id: "debug", name: a[i + 1], artist: a[i + 2], album: a[i + 3], duration: nil)

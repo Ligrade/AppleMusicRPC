@@ -18,7 +18,7 @@ final class LinuxMusicSource {
 
     init(controller: PresenceController) {
         self.controller = controller
-        players = ProcessInfo.processInfo.environment["AMRPD_PLAYERS"]
+        players = setting("PLAYERS")
             ?? "cider,Cider,AppleMusic,apple-music,apple-music-desktop"
         controller.positionProvider = { [weak self] in self?.position() }
     }
@@ -131,9 +131,9 @@ final class LinuxMusicSource {
 func runLinuxDaemon() -> Never {
     let controller = PresenceController(clientID: AppInfo.clientID)
     let env = ProcessInfo.processInfo.environment
-    if let v = env["AMRPD_PAUSE"], let mode = PauseMode(rawValue: v.lowercased()) {
+    if let v = setting("PAUSE"), let mode = PauseMode(rawValue: v.lowercased()) {
         controller.pauseMode = mode
-    } else if let v = env["AMRPD_KEEP_ON_PAUSE"], ["0", "false", "no"].contains(v.lowercased()) {
+    } else if let v = setting("KEEP_ON_PAUSE"), ["0", "false", "no"].contains(v.lowercased()) {
         controller.pauseMode = .off
     }
     let source = LinuxMusicSource(controller: controller)

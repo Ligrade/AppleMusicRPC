@@ -133,7 +133,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let defaults = UserDefaults.standard
     private var showIcon: Bool { !defaults.bool(forKey: "hideMenuBarIcon") }
 
+    /// The app was called AppleMusicRPD before 0.1.5: carry its menu choices over once.
+    private func migrateOldSettings() {
+        guard !defaults.bool(forKey: "migratedFromRPD"),
+              let old = UserDefaults(suiteName: "io.github.ligrade.AppleMusicRPD") else { return }
+        defaults.set(true, forKey: "migratedFromRPD")
+        for key in ["enabled", "pauseMode", "keepOnPause", "hideMenuBarIcon"] where defaults.object(forKey: key) == nil {
+            if let v = old.object(forKey: key) { defaults.set(v, forKey: key) }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        migrateOldSettings()
         controller.enabled = defaults.object(forKey: "enabled") as? Bool ?? true
         if let raw = defaults.string(forKey: "pauseMode"), let mode = PauseMode(rawValue: raw) {
             controller.pauseMode = mode
@@ -160,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setUpStatusItem() {
         guard showIcon, statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Apple Music RPD")
+        item.button?.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Apple Music RPC")
         item.button?.image?.isTemplate = true
         let menu = NSMenu()
         menu.delegate = self

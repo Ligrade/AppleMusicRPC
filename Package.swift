@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "AppleMusicRPD",
+    name: "AppleMusicRPC",
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(
-            name: "AppleMusicRPD",
-            path: "Sources/AppleMusicRPD"
+            name: "AppleMusicRPC",
+            path: "Sources/AppleMusicRPC"
         )
     ],
     swiftLanguageVersions: [.v5]

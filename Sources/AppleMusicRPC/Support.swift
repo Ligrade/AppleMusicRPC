@@ -1,8 +1,8 @@
 import Foundation
 
 enum AppInfo {
-    static let name = "AppleMusicRPD"
-    static let version = "0.1.4"
+    static let name = "AppleMusicRPC"
+    static let version = "0.2"
 
     /// Public Discord application named "Apple Music" (so Discord shows "Listening to Apple Music").
     /// Override with the DISCORD_CLIENT_ID environment variable.
@@ -18,7 +18,7 @@ enum AppInfo {
 let isFrench: Bool = (Locale.preferredLanguages.first ?? "en").hasPrefix("fr")
 func L(_ fr: String, _ en: String) -> String { isFrench ? fr : en }
 
-let verbose = ProcessInfo.processInfo.environment["AMRPD_DEBUG"] != nil
+let verbose = setting("DEBUG") != nil
     || CommandLine.arguments.contains("--verbose")
 
 func log(_ message: @autoclosure () -> String) {
@@ -53,4 +53,10 @@ func discordText(_ s: String?, limit: Int = 128) -> String? {
 func validURL(_ s: String?, limit: Int = 256) -> String? {
     guard let s, s.hasPrefix("https://") || s.hasPrefix("http://"), s.utf8.count <= limit else { return nil }
     return s
+}
+
+/// AMRPC_<name> environment variable (AMRPD_<name>, the pre-0.1.5 name, still works).
+func setting(_ name: String) -> String? {
+    let env = ProcessInfo.processInfo.environment
+    return env["AMRPC_" + name] ?? env["AMRPD_" + name]
 }

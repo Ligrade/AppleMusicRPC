@@ -37,7 +37,7 @@ final class ArtworkLookup {
     }()
 
     private static let country: String = {
-        if let c = ProcessInfo.processInfo.environment["AMRPD_COUNTRY"], c.count == 2 { return c.lowercased() }
+        if let c = setting("COUNTRY"), c.count == 2 { return c.lowercased() }
         // "fr_FR" / "en_US@rg=frzzzz" -> "fr"
         let id = Locale.current.identifier
         if let r = id.range(of: "rg=") { return String(id[r.upperBound...].prefix(2)).lowercased() }
@@ -147,16 +147,29 @@ final class ArtworkLookup {
     }
 
     /// Same title (ignoring case, accents, punctuation, "(Remastered)"...); the closest duration wins.
+    /// "Dégénéré(s)" locally vs "Dégénérés" on the store: also compare with the brackets kept,
+    /// and accept a near-identical title when the duration matches to the second.
     private static func pickSong(_ results: [[String: Any]], _ track: Track) -> [String: Any]? {
-        let name = key(track.name)
-        guard !name.isEmpty else { return nil }
-        let songs = results.filter { ($0["wrapperType"] as? String) == "track" && key($0["trackName"] as? String ?? "") == name }
-        guard let d = track.duration, d > 0 else { return songs.first }
+        let names = keys(track.name)
+        guard !names.isEmpty else { return nil }
+        let d = track.duration ?? 0
         func gap(_ r: [String: Any]) -> Double {
-            guard let ms = (r["trackTimeMillis"] as? NSNumber)?.doubleValue else { return .infinity }
+            guard d > 0, let ms = (r["trackTimeMillis"] as? NSNumber)?.doubleValue else { return .infinity }
             return abs(ms / 1000 - d)
         }
-        return songs.min(by: { gap($0) < gap($1) })
+        let tracks = results.filter { ($0["wrapperType"] as? String) == "track" }
+        let exact = tracks.filter { !keys($0["trackName"] as? String ?? "").isDisjoint(with: names) }
+        if !exact.isEmpty { return d > 0 ? exact.min(by: { gap($0) < gap($1) }) : exact.first }
+        guard d > 0 else { return nil }
+        return tracks.filter { r in
+            gap(r) <= 1.5 && keys(r["trackName"] as? String ?? "").contains { k in
+                names.contains { n in min(k.count, n.count) >= 4 && (k.hasPrefix(n) || n.hasPrefix(k)) }
+            }
+        }.min(by: { gap($0) < gap($1) })
+    }
+
+    private static func keys(_ s: String) -> Set<String> {
+        Set([key(s), fold(s)].filter { !$0.isEmpty })
     }
 
     private static func bigArt(_ value: Any?) -> String? {
@@ -164,8 +177,11 @@ final class ArtworkLookup {
     }
 
     /// "Pluie de Sang (Remastered)" -> "pluiedesang"
-    static func key(_ s: String) -> String {
-        clean(s).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    static func key(_ s: String) -> String { fold(clean(s)) }
+
+    /// Lowercase, no accents, letters and digits only.
+    static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
             .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
             .map(String.init).joined()
     }

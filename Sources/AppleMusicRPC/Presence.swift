@@ -14,7 +14,7 @@ struct Track: Equatable {
 /// What happens to the Discord presence when the music is paused.
 enum PauseMode: String, CaseIterable {
     case off      // clear immediately
-    case short    // keep 15 minutes (AMRPD_PAUSE_MINUTES)
+    case short    // keep 15 minutes (AMRPC_PAUSE_MINUTES)
     case always   // keep until the player quits
 
     var title: String {
@@ -54,10 +54,10 @@ final class PresenceController {
         }
     }
     static let pauseGrace: TimeInterval = {
-        if let v = ProcessInfo.processInfo.environment["AMRPD_PAUSE_MINUTES"], let m = Double(v), m >= 0 { return m * 60 }
+        if let v = setting("PAUSE_MINUTES"), let m = Double(v), m >= 0 { return m * 60 }
         return 15 * 60
     }()
-    static let pauseIconURL = "https://cdn.jsdelivr.net/gh/Ligrade/AppleMusicRPD@main/assets/pause.png"
+    static let pauseIconURL = "https://cdn.jsdelivr.net/gh/Ligrade/AppleMusicRPC@main/assets/pause.png"
 
     private(set) var track: Track?
     private(set) var playing = false
