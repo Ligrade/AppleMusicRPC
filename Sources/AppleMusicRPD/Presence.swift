@@ -18,7 +18,7 @@ enum Playback {
 }
 
 /// Turns player events into Discord activities. Lives on the main queue.
-/// No timers run unless a track is actually playing.
+/// No timers run unless a track is playing (or was paused less than 15 minutes ago).
 final class PresenceController {
     private let discord: DiscordIPC
     private let artwork = ArtworkLookup()
@@ -29,6 +29,13 @@ final class PresenceController {
     var onChange: ((Track?, Bool) -> Void)?
 
     var enabled = true { didSet { schedule(after: 0) } }
+    /// Keep the presence (without progress bar) for a while after pausing.
+    var keepOnPause = true { didSet { schedule(after: 0) } }
+    static let pauseGrace: TimeInterval = {
+        if let v = ProcessInfo.processInfo.environment["AMRPD_PAUSE_MINUTES"], let m = Double(v), m >= 0 { return m * 60 }
+        return 15 * 60
+    }()
+    static let pauseIconURL = "https://raw.githubusercontent.com/Ligrade/AppleMusicRPD/main/assets/pause.png"
 
     private(set) var track: Track?
     private(set) var playing = false
@@ -40,6 +47,15 @@ final class PresenceController {
     private var pending: DispatchWorkItem?
     private var driftTimer: DispatchSourceTimer?
     private var retryTimer: DispatchSourceTimer?
+    private var pausedSince: Date?
+    private var pauseExpiry: DispatchWorkItem?
+
+    /// Paused less than `pauseGrace` ago and the option is on.
+    var showingPaused: Bool {
+        guard keepOnPause, !playing, track != nil, let since = pausedSince else { return false }
+        return Date().timeIntervalSince(since) < Self.pauseGrace
+    }
+    private var active: Bool { playing || showingPaused }
 
     init(clientID: String) {
         discord = DiscordIPC(clientID: clientID)
@@ -49,7 +65,7 @@ final class PresenceController {
             if !up, self.lastKey != nil {
                 // Discord went away while we were showing something: try again later.
                 self.lastKey = nil
-                if self.playing { self.startRetry() }
+                if self.active { self.startRetry() }
             }
             self.notifyUI()
         }
@@ -61,13 +77,16 @@ final class PresenceController {
             if t.id != storeTrackID { fetchStoreInfo(for: t) }
             track = t
             playing = true
+            pausedSince = nil
             startedAt = Date().addingTimeInterval(-max(0, position))
         case let .paused(t):
-            if let t { track = t }
+            if playing { pausedSince = Date() } // only a real play -> pause transition
+            if let t, t.id != track?.id { track = t; pausedSince = nil }
             playing = false
         case .stopped:
             track = nil
             playing = false
+            pausedSince = nil
         }
         notifyUI()
         schedule(after: 0.6) // coalesce bursts of player notifications
@@ -83,18 +102,30 @@ final class PresenceController {
     }
 
     private func flush() {
-        guard enabled, playing, let track else {
+        guard enabled, active, let track else {
             stopTimers()
+            pauseExpiry?.cancel()
+            pauseExpiry = nil
             if lastKey != nil || connected {
                 lastKey = nil
                 discord.setActivity(nil)
             }
             return
         }
-        let activity = buildActivity(track)
-        let start = Int(startedAt.timeIntervalSince1970 / 2) // 2 s tolerance
-        let key = "\(track.id)|\(start)|\(activity["assets"].map { "\($0)" } ?? "")"
-        startDriftTimer()
+        let activity = buildActivity(track, paused: !playing)
+        let key: String
+        if playing {
+            let start = Int(startedAt.timeIntervalSince1970 / 2) // 2 s tolerance
+            key = "\(track.id)|\(start)|\(activity["assets"].map { "\($0)" } ?? "")"
+            pauseExpiry?.cancel()
+            pauseExpiry = nil
+            startDriftTimer()
+        } else {
+            key = "paused|\(track.id)|\(activity["assets"].map { "\($0)" } ?? "")"
+            driftTimer?.cancel()
+            driftTimer = nil
+            schedulePauseExpiry()
+        }
         guard key != lastKey else { return }
         lastKey = key
         discord.setActivity(activity) { [weak self] ok in
@@ -103,12 +134,25 @@ final class PresenceController {
                 self.stopRetry()
             } else {
                 if self.lastKey == key { self.lastKey = nil }
-                if self.playing { self.startRetry() }
+                if self.active { self.startRetry() }
             }
         }
     }
 
-    private func buildActivity(_ t: Track) -> [String: Any] {
+    /// One-shot: clears the paused presence when the grace period ends.
+    private func schedulePauseExpiry() {
+        guard pauseExpiry == nil, let since = pausedSince else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.pauseExpiry = nil
+            self?.notifyUI()
+            self?.flush()
+        }
+        pauseExpiry = work
+        let remaining = max(0, Self.pauseGrace - Date().timeIntervalSince(since)) + 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+    }
+
+    private func buildActivity(_ t: Track, paused: Bool) -> [String: Any] {
         var a: [String: Any] = [
             "type": 2,               // "Listening to"
             "status_display_type": 1, // status shows the artist: "Listening to <artist>"; the card still says Apple Music
@@ -116,10 +160,15 @@ final class PresenceController {
         ]
         if let artist = discordText(t.artist) { a["state"] = artist }
 
-        let startMs = Int64(startedAt.timeIntervalSince1970 * 1000)
-        var timestamps: [String: Any] = ["start": startMs]
-        if let d = t.duration, d > 0 { timestamps["end"] = startMs + Int64(d * 1000) }
-        a["timestamps"] = timestamps
+        if !paused {
+            let startMs = Int64(startedAt.timeIntervalSince1970 * 1000)
+            var timestamps: [String: Any] = ["start": startMs]
+            if let d = t.duration, d > 0 { timestamps["end"] = startMs + Int64(d * 1000) }
+            a["timestamps"] = timestamps
+        } else if let since = pausedSince {
+            // Discord counts up from `start`: the card reads "En pause depuis" / "♫ 2:13".
+            a["timestamps"] = ["start": Int64(since.timeIntervalSince1970 * 1000)]
+        }
 
         let info = (storeTrackID == t.id) ? store : nil
         var assets: [String: Any] = [:]
@@ -127,6 +176,11 @@ final class PresenceController {
             assets["large_image"] = image
             if let album = discordText(t.album) { assets["large_text"] = album }
             if let url = validURL(info?.albumURL) { assets["large_url"] = url }
+        }
+        if paused {
+            assets["small_image"] = Self.pauseIconURL
+            assets["small_text"] = L("En pause", "Paused")
+            assets["large_text"] = L("En pause depuis", "Paused for")
         }
         if !assets.isEmpty { a["assets"] = assets }
 
@@ -144,7 +198,7 @@ final class PresenceController {
         artwork.lookup(t) { [weak self] info in
             guard let self, self.storeTrackID == t.id, let info else { return }
             self.store = info
-            if self.playing { self.schedule(after: 0) }
+            if self.active { self.schedule(after: 0) }
         }
     }
 
@@ -175,7 +229,7 @@ final class PresenceController {
         t.schedule(deadline: .now() + 15, repeating: 15, leeway: .seconds(5))
         t.setEventHandler { [weak self] in
             guard let self else { return }
-            guard self.playing else { self.stopRetry(); return }
+            guard self.active else { self.stopRetry(); return }
             self.lastKey = nil
             self.flush()
         }
@@ -195,6 +249,6 @@ final class PresenceController {
     }
 
     private func notifyUI() {
-        onChange?(playing ? track : nil, connected)
+        onChange?(active ? track : nil, connected)
     }
 }

@@ -108,6 +108,9 @@ final class LinuxMusicSource {
 
 func runLinuxDaemon() -> Never {
     let controller = PresenceController(clientID: AppInfo.clientID)
+    if let v = ProcessInfo.processInfo.environment["AMRPD_KEEP_ON_PAUSE"], ["0", "false", "no"].contains(v.lowercased()) {
+        controller.keepOnPause = false
+    }
     let source = LinuxMusicSource(controller: controller)
     source.start()
     for sig in [SIGINT, SIGTERM] {
