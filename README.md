@@ -53,6 +53,7 @@ Environment=AMRPC_PLAYERS=cider,chromium
 | `AMRPC_COUNTRY` | system region | iTunes Store country used to find artwork and links. |
 | `AMRPC_PAUSE` | `short` | What happens on pause (Linux; on macOS use the menu): `off` clears the presence, `short` keeps it 15 min with a pause badge, `always` keeps it until the player quits. |
 | `AMRPC_PAUSE_MINUTES` | `15` | Duration of the `short` pause mode. |
+| `AMRPC_COVERS_URL` | off | Your own covers host, for albums Apple Music doesn't have (see [FLAC to AppleMusic](https://github.com/Ligrade/flac-to-apple)). On macOS: `defaults write io.github.ligrade.AppleMusicRPC CoversURL https://…` |
 | `AMRPC_DEBUG` | off | Log to stderr (or pass `--verbose`). |
 
 On macOS, `MusicRPC.app/Contents/MacOS/AppleMusicRPC --remove-login-item` removes the login item.

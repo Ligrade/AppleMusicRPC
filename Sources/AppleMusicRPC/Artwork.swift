@@ -46,28 +46,81 @@ final class ArtworkLookup {
         return "us"
     }()
 
+    /// Your own covers host (the "pochettes-musique" Worker that FLAC to AppleMusic uploads to), for albums
+    /// the store does not have. Off unless set: AMRPC_COVERS_URL, or
+    /// `defaults write io.github.ligrade.AppleMusicRPC CoversURL https://...` for the Mac app.
+    private static let coversURL: String? = {
+        let url = setting("COVERS_URL") ?? UserDefaults.standard.string(forKey: "CoversURL")
+        guard let url, url.hasPrefix("https://") else { return nil }
+        return url.hasSuffix("/") ? String(url.dropLast()) : url
+    }()
+
     /// Calls back on the main queue. Runs at most a handful of requests per new track.
     func lookup(_ track: Track, completion: @escaping (StoreInfo?) -> Void) {
         let key = "\(track.artist)|\(track.album)|\(track.name)".lowercased()
         generation += 1 // also stops a lookup still running for the previous track
         let gen = generation
         if let hit = cache[key] { completion(hit); return }
-        if misses.contains(key) { completion(nil); return }
+        let knownMiss = misses.contains(key)
+        if knownMiss && Self.coversURL == nil { completion(nil); return }
         queue.async {
             guard gen == self.generation else { return } // superseded before it started
             self.jobGeneration = gen
             self.requestFailed = false
-            let info = self.find(track)
-            let definitive = !self.requestFailed
+            // Your own covers host wins: it holds the cover of the album you actually have, while
+            // the store may only know the song from a compilation. Not cached as a miss, so a cover
+            // uploaded while the app runs shows up the next time the track plays.
+            let own = self.ownCover(track)
+            let found = knownMiss ? nil : self.find(track)
+            let storeMiss = !knownMiss && found == nil && !self.requestFailed
+            var info = found
+            if let own {
+                // Keep the song link, drop the store's album (it may be another one).
+                info = StoreInfo(artworkURL: own, trackURL: found?.trackURL, artistURL: found?.artistURL)
+            }
             DispatchQueue.main.async {
                 if let info { self.store(key, info) }
-                else if definitive {
+                if storeMiss {
                     if self.misses.count >= 500 { self.misses.removeAll() }
                     self.misses.insert(key)
                 }
                 completion(info)
             }
         }
+    }
+
+    /// FNV-1a 64-bit of "album artist\nalbum" (normalized), in hex. Must match FLAC to AppleMusic's cle_pochette().
+    static func coverKey(albumArtist: String, album: String) -> String {
+        func norm(_ s: String) -> String {
+            s.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        var h: UInt64 = 0xcbf29ce484222325
+        for byte in (norm(albumArtist) + "\n" + norm(album)).utf8 {
+            h = (h ^ UInt64(byte)) &* 0x100000001b3
+        }
+        let hex = String(h, radix: 16)
+        return String(repeating: "0", count: 16 - hex.count) + hex
+    }
+
+    /// URL of the track's cover in your covers host, if it is there (checked first: Discord shows
+    /// a broken image for a missing one). Called on `queue`.
+    private func ownCover(_ track: Track) -> String? {
+        guard let base = Self.coversURL, jobGeneration == generation, !track.album.isEmpty else { return nil }
+        let artist = (track.albumArtist?.isEmpty == false) ? track.albumArtist! : track.artist
+        let url = "\(base)/\(Self.coverKey(albumArtist: artist, album: track.album)).jpg"
+        guard let u = URL(string: url) else { return nil }
+        var req = URLRequest(url: u)
+        req.httpMethod = "HEAD"
+        req.timeoutInterval = 3 // runs before the store search: don't hold the presence back
+        var ok = false
+        let done = DispatchSemaphore(value: 0)
+        session.dataTask(with: req) { _, response, error in
+            ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200
+            done.signal()
+        }.resume()
+        done.wait()
+        log("Own cover \(ok ? "found" : "missing"): \(url)")
+        return ok ? url : nil
     }
 
     private func find(_ track: Track) -> StoreInfo? {

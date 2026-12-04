@@ -8,7 +8,9 @@ struct Track: Equatable {
     /// Seconds. nil for radio / live streams.
     var duration: Double?
     /// Artwork URL given by the player itself (MPRIS on Linux), if any.
-    var artworkURL: String?
+    var artworkURL: String? = nil
+    /// Album artist, when the player gives it (used to find covers in your own covers host).
+    var albumArtist: String? = nil
 }
 
 /// What happens to the Discord presence when the music is paused.
@@ -58,6 +60,8 @@ final class PresenceController {
         return 15 * 60
     }()
     static let pauseIconURL = "https://cdn.jsdelivr.net/gh/Ligrade/AppleMusicRPC@main/assets/pause.png"
+    /// Shown when no artwork is found: the white Music icon, instead of the Discord application's red one.
+    static let musicIconURL = "https://cdn.jsdelivr.net/gh/Ligrade/AppleMusicRPC@main/assets/music.png"
 
     private(set) var track: Track?
     private(set) var playing = false
@@ -238,11 +242,9 @@ final class PresenceController {
 
         let info = (storeTrackID == t.id) ? store : nil
         var assets: [String: Any] = [:]
-        if let image = validURL(info?.artworkURL) ?? validURL(t.artworkURL) {
-            assets["large_image"] = image
-            if let album = discordText(t.album) { assets["large_text"] = album }
-            if let url = validURL(info?.albumURL) { assets["large_url"] = url }
-        }
+        assets["large_image"] = validURL(info?.artworkURL) ?? validURL(t.artworkURL) ?? Self.musicIconURL
+        if let album = discordText(t.album) { assets["large_text"] = album }
+        if let url = validURL(info?.albumURL) { assets["large_url"] = url }
         if paused {
             assets["small_image"] = Self.pauseIconURL
             assets["small_text"] = L("En pause", "Paused")

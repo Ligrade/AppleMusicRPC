@@ -22,7 +22,7 @@ final class MacMusicSource {
             tell application id "com.apple.Music"
                 if player state is not playing then return {"stopped"}
                 set t to current track
-                return {"playing", player position, name of t, artist of t, album of t, duration of t, persistent ID of t}
+                return {"playing", player position, name of t, artist of t, album of t, duration of t, persistent ID of t, album artist of t}
             end tell
         end timeout
         """)
@@ -74,7 +74,8 @@ final class MacMusicSource {
             name: name,
             artist: info["Artist"] as? String ?? "",
             album: info["Album"] as? String ?? "",
-            duration: totalMs > 0 ? totalMs / 1000 : nil
+            duration: totalMs > 0 ? totalMs / 1000 : nil,
+            albumArtist: info["Album Artist"] as? String
         )
         switch state {
         case "Playing":
@@ -101,7 +102,8 @@ final class MacMusicSource {
             name: list.atIndex(3)?.stringValue ?? "",
             artist: list.atIndex(4)?.stringValue ?? "",
             album: list.atIndex(5)?.stringValue ?? "",
-            duration: d > 0 ? d : nil
+            duration: d > 0 ? d : nil,
+            albumArtist: list.atIndex(8)?.stringValue
         )
         controller.update(.playing(track, position: list.atIndex(2)?.doubleValue ?? 0))
     }
