@@ -1,9 +1,16 @@
 #!/bin/sh
-# Builds the app (universal: Apple Silicon + Intel) into .build/app/ (hidden, so Launchpad/Spotlight
-# don't list a second copy) and build/MusicRPC-macOS.zip. `--install` also copies it to /Applications.
+# macOS only. Builds MusicRPC.app (universal: Apple Silicon + Intel) into .build/app/ (hidden, so
+# Launchpad/Spotlight don't list a second copy) and build/AppleMusicRPC-macOS-v<version>.zip.
+# `--install` also copies it to /Applications and opens it.
 set -e
 cd "$(dirname "$0")/.."
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "This script is for macOS. On Linux, use scripts/install-linux.sh." >&2
+  exit 1
+fi
 APP=.build/app/MusicRPC.app
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' packaging/macos/Info.plist)"
+ZIP="build/AppleMusicRPC-macOS-v$VERSION.zip"
 
 if [ "$1" = "--native" ] || [ "$2" = "--native" ]; then
   swift build -c release
@@ -21,9 +28,9 @@ cp packaging/macos/Info.plist "$APP/Contents/Info.plist"
 strip -x "$APP/Contents/MacOS/AppleMusicRPC" 2>/dev/null || true
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime \
   --entitlements packaging/macos/AppleMusicRPC.entitlements "$APP"
-mkdir -p build && rm -f build/MusicRPC-macOS.zip
-ditto -c -k --keepParent "$APP" build/MusicRPC-macOS.zip
-echo "OK: $APP ($(du -sh "$APP" | cut -f1)) + build/MusicRPC-macOS.zip"
+mkdir -p build && rm -f build/AppleMusicRPC-macOS-v*.zip
+ditto -c -k --keepParent "$APP" "$ZIP"
+echo "OK: $APP ($(du -sh "$APP" | cut -f1)) + $ZIP"
 
 if [ "$1" = "--install" ]; then
   osascript -e 'quit app id "io.github.ligrade.AppleMusicRPC"' 2>/dev/null || true

@@ -7,41 +7,82 @@ on:
   pull_request:
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Same version everywhere (and in the tag)
+        run: |
+          swift=$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/AppleMusicRPC/Support.swift)
+          short=$(grep 'CFBundleShortVersionString' packaging/macos/Info.plist | sed 's/.*<string>\(.*\)<\/string>.*/\1/')
+          bundle=$(grep '<key>CFBundleVersion' packaging/macos/Info.plist | sed 's/.*<string>\(.*\)<\/string>.*/\1/')
+          echo "Support.swift=$swift Info.plist=$short/$bundle"
+          [ "$swift" = "$short" ] && [ "$swift" = "$bundle" ] || { echo "::error::Versions differ"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$swift" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match v$swift"; exit 1
+          fi
+          echo "version=$swift" >> "$GITHUB_OUTPUT"
+
   macos:
+    needs: version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: ./scripts/build-macos.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: MusicRPC-macOS
-          path: build/MusicRPC-macOS.zip
+          name: AppleMusicRPC-macOS-v${{ needs.version.outputs.version }}
+          path: build/AppleMusicRPC-macOS-v${{ needs.version.outputs.version }}.zip
 
   linux:
+    needs: version
     runs-on: ubuntu-latest
     container: swift:6.0
+    env:
+      PKG: AppleMusicRPC-linux-x86_64-v${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - run: swift build -c release --static-swift-stdlib
       - run: .build/release/AppleMusicRPC --version
+      - name: Package binary + systemd unit + installer
+        run: |
+          mkdir -p "dist/$PKG"
+          install -m755 .build/release/AppleMusicRPC "dist/$PKG/"
+          strip "dist/$PKG/AppleMusicRPC" || true
+          install -m644 packaging/linux.noindex/apple-music-rpc.service "dist/$PKG/"
+          install -m755 scripts/install-linux.sh "dist/$PKG/"
+          install -m644 LICENSE "dist/$PKG/"
+          tar -czf "dist/$PKG.tar.gz" -C dist "$PKG"
       - uses: actions/upload-artifact@v4
         with:
-          name: AppleMusicRPC-linux-x86_64
-          path: .build/release/AppleMusicRPC
+          name: ${{ env.PKG }}
+          path: dist/${{ env.PKG }}.tar.gz
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux]
+    needs: [version, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      V: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/download-artifact@v4
-      - run: |
-          chmod +x AppleMusicRPC-linux-x86_64/AppleMusicRPC
-          tar -czf AppleMusicRPC-linux-x86_64.tar.gz -C AppleMusicRPC-linux-x86_64 AppleMusicRPC
+        with:
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            MusicRPC-macOS/MusicRPC-macOS.zip
-            AppleMusicRPC-linux-x86_64.tar.gz
+            AppleMusicRPC-macOS-v${{ env.V }}.zip
+            AppleMusicRPC-linux-x86_64-v${{ env.V }}.tar.gz
+          body: |
+            **macOS 13+**: download `AppleMusicRPC-macOS-v${{ env.V }}.zip`, unzip it and move **MusicRPC.app** to `/Applications`. First launch: System Settings → Privacy & Security → *Open Anyway*.
+
+            **Linux** (x86_64, Cider or another MPRIS player, `playerctl` required):
+            ```bash
+            tar -xzf AppleMusicRPC-linux-x86_64-v${{ env.V }}.tar.gz
+            cd AppleMusicRPC-linux-x86_64-v${{ env.V }} && ./install-linux.sh
+            ```
